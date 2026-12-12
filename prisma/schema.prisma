@@ -1,0 +1,220 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PATIENT
+  ADMIN
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum AppointmentStatus {
+  PENDING
+  APPROVED
+  RESCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum ConsultationType {
+  GENERAL_CONSULTATION
+  WEIGHT_LOSS_CONSULTATION
+  FOLLOW_UP
+}
+
+enum EnrollmentStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  CREATED
+  PAID
+  FAILED
+  REFUNDED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  phone        String?  @unique
+  passwordHash String?
+  role         Role     @default(PATIENT)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  patientProfile     PatientProfile?
+  appointments       Appointment[]
+  enrollments        ProgramEnrollment[]
+  weightLogs         WeightLog[]
+  payments           Payment[]
+  sentMessages       Message[]           @relation("SentMessages")
+  patientThreadMsgs  Message[]           @relation("PatientThreadMessages")
+
+  @@index([role])
+}
+
+model OtpToken {
+  id         String   @id @default(cuid())
+  identifier String
+  code       String
+  expiresAt  DateTime
+  used       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([identifier, code])
+}
+
+model PatientProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  age             Int?
+  gender          Gender?
+  heightCm        Float?
+  currentWeightKg Float?
+  targetWeightKg  Float?
+  medicalHistory  String?  @db.Text
+  goals           String?  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model WeightLossProgram {
+  id            String    @id @default(cuid())
+  title         String
+  slug          String    @unique
+  description   String    @db.Text
+  durationWeeks Int
+  priceInr      Int
+  features      String[]
+  category      String    @default("Weight Loss")
+  isActive      Boolean   @default(true)
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  enrollments ProgramEnrollment[]
+  payments    Payment[]
+
+  @@index([isActive, deletedAt])
+}
+
+model ProgramEnrollment {
+  id        String           @id @default(cuid())
+  patientId String
+  programId String
+  status    EnrollmentStatus @default(PENDING_PAYMENT)
+  startDate DateTime?
+  endDate   DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  patient User              @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  program WeightLossProgram @relation(fields: [programId], references: [id], onDelete: Restrict)
+  payment Payment?
+
+  @@index([patientId, status])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  patientId         String
+  programId         String
+  enrollmentId      String?       @unique
+  amountInr         Int
+  currency          String        @default("INR")
+  provider          String        @default("RAZORPAY")
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?
+  razorpaySignature String?
+  status            PaymentStatus @default(CREATED)
+  metadata          Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  patient    User               @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  program    WeightLossProgram  @relation(fields: [programId], references: [id], onDelete: Restrict)
+  enrollment ProgramEnrollment? @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+
+  @@index([patientId, status])
+}
+
+model TimeSlot {
+  id        String   @id @default(cuid())
+  label     String
+  startTime String   @unique
+  endTime   String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  appointments Appointment[]
+}
+
+model Appointment {
+  id               String            @id @default(cuid())
+  patientId        String
+  timeSlotId       String
+  appointmentDate  DateTime          @db.Date
+  consultationType ConsultationType  @default(GENERAL_CONSULTATION)
+  reason           String            @db.Text
+  status           AppointmentStatus @default(PENDING)
+  clinicNotes      String?           @db.Text
+  cancelReason     String?
+  cancelledAt      DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  patient  User     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  timeSlot TimeSlot @relation(fields: [timeSlotId], references: [id], onDelete: Restrict)
+
+  @@index([patientId, appointmentDate])
+  @@index([appointmentDate, timeSlotId, status])
+  @@index([status])
+}
+
+model WeightLog {
+  id         String   @id @default(cuid())
+  patientId  String
+  weightKg   Float
+  recordedAt DateTime @default(now())
+  note       String?
+  createdAt  DateTime @default(now())
+
+  patient User @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId, recordedAt])
+}
+
+model Message {
+  id         String   @id @default(cuid())
+  patientId  String
+  senderId   String
+  senderRole Role
+  content    String   @db.Text
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  patient User @relation("PatientThreadMessages", fields: [patientId], references: [id], onDelete: Cascade)
+  sender  User @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([patientId, createdAt])
+  @@index([patientId, senderRole, isRead])
+}
